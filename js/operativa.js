@@ -285,10 +285,21 @@ function Operativa({ yo, activo, syncTick }) {
     // OJO: en Fenicio "Pedido recibido" es un estado TEMPRANO (el pedido recién ingresó; sus fechas vienen
     // en 0000-00-00), NO "retirado/recibido por el cliente". Por eso NO se toma "recibido" del estado
     // Fenicio como listo/movido. El "recibido en tienda" real (C&C entregado) es del WMS.
-    const listoRetiro = /listo.*retir/i.test(estadoFen) || /listo.*retir/i.test(estadoWMS) || /recibid[oa]?\s*(en\s*)?tienda/i.test(estadoWMS);
-    // Fenicio "Listo para retirar": el despacho/entrega de nosotros ya se cumplió y ahora depende del
-    // cliente ir a retirarlo → NO es atraso (aunque lleve días en ese estado).
-    const fenListoRetiro = /listo.*retir/i.test(estadoFen);
+    // Forma de entrega: Click & Collect ≠ Pickup ≠ Envío a domicilio (se usa también para el cumplido del retiro).
+    const fe = String(row.formaEntrega || "").toLowerCase();
+    const clickCollect = fe.includes("click") || fe.includes("collect");
+    const pickup = !clickCollect && fe.includes("pickup");
+    const esRetiro = clickCollect || pickup;
+    // "Listo para enviar"/"pronto para despacho" = el pedido YA está preparado.
+    const listoEnviar = /listo.*env[ií]|pronto.*despach|en\s*env[ií]o/i.test(estadoFen) || /pronto.*despach|env[ií]o\s*pronto/i.test(estadoWMS);
+    // Para RETIRO (Pickup / C&C) no hay "envío": cuando el pedido queda preparado ("Listo para enviar"/"pronto
+    // para despacho") o "Listo para retirar", NUESTRA parte ya está cumplida (sólo falta que el cliente lo
+    // retire). Para envío a DOMICILIO, "listo para enviar" todavía no es despacho → NO cuenta como cumplido.
+    const retiroPronto = esRetiro && listoEnviar;
+    const listoRetiro = /listo.*retir/i.test(estadoFen) || /listo.*retir/i.test(estadoWMS) || /recibid[oa]?\s*(en\s*)?tienda/i.test(estadoWMS) || retiroPronto;
+    // Fenicio "Listo para retirar" (o retiro ya preparado): el despacho/entrega de nosotros ya se cumplió y
+    // ahora depende del cliente ir a retirarlo → NO es atraso (aunque lleve días en ese estado).
+    const fenListoRetiro = /listo.*retir/i.test(estadoFen) || retiroPronto;
     // EN TRÁNSITO: ya lo despachamos y va camino al cliente (Fenicio "Pedido en tránsito"). NO es atraso
     // — nuestra parte (el despacho) ya se cumplió, ahora depende de la logística de entrega. Se sigue en
     // su propio filtro. "diasTransito" ≈ días hábiles desde el despacho (el tránsito arranca al despachar).
@@ -321,15 +332,10 @@ function Operativa({ yo, activo, syncTick }) {
     // historial) pero HOY el estado de Fenicio ya NO dice entregado (lo forzaron y lo re-notificaron como "en
     // tránsito" u otro). Son los del bug del WMS que hay que revisar/facturar. Se listan aparte.
     const entregadoRevertido = fueEntregado && !estadoFenEntregado && !cancelado;
-    // Forma de entrega: Click & Collect ≠ Pickup ≠ Envío a domicilio
-    const fe = String(row.formaEntrega || "").toLowerCase();
-    const clickCollect = fe.includes("click") || fe.includes("collect");
-    const pickup = !clickCollect && fe.includes("pickup");
     const depo = String(row.deposito || "").replace(/\.0+$/, "").trim();
     // Depo 0 = el WMS no encontró stock → acción manual, PERO solo si el pedido sigue "vivo":
     // si ya se entregó, canceló, despachó, está en tránsito/recibido o es PCN (personalizado), se gestionó.
     // "Listo para enviar"/"pronto para despacho" = el pedido YA está preparado → tiene stock, no es Depo 0.
-    const listoEnviar = /listo.*env[ií]|pronto.*despach|en\s*env[ií]o/i.test(estadoFen) || /pronto.*despach|env[ií]o\s*pronto/i.test(estadoWMS);
     const movidoODespachado = movidoWMS || listoRetiro || listoEnviar || /despach|tr[aá]nsito|camino/i.test(estadoFen) || /tr[aá]nsito|camino/i.test(estadoWMS);
     // Depo 0 = algún artículo sin stock (fila guardada en "0" o cualquier ítem del pedido en "0").
     const sinStock = (depo === "0" || row.depo0Any) && !entregado && !cancelado && !movidoODespachado && !row.pcn && !row.preventa;
@@ -350,7 +356,6 @@ function Operativa({ yo, activo, syncTick }) {
     // la fecha en que el cliente fue a buscarlo: si tarda semanas en pasar, ese desvío no es nuestro. Por eso,
     // para retiro, el cumplimiento se cuenta hasta la fecha de "listo para retirar" (y si no la trae, no se
     // puede datar → queda sin evaluar, no se penaliza). Para ENVÍO A DOMICILIO sí vale la fecha de entrega.
-    const esRetiro = clickCollect || pickup;
     const fechaCumplido = esRetiro
       ? (tieneFechaListo ? row.fechaListo : "")
       : (tieneFechaEnt ? row.fechaEntrega : (listoRetiro && tieneFechaListo ? row.fechaListo : ""));
