@@ -325,6 +325,13 @@ const Ic = {
       d: "M7 11V7a5 5 0 0 1 10 0v4"
     })),
     size: 11
+  }),
+  book: /*#__PURE__*/React.createElement(I, {
+    d: /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("path", {
+      d: "M4 19.5A2.5 2.5 0 0 1 6.5 17H20"
+    }), /*#__PURE__*/React.createElement("path", {
+      d: "M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"
+    }))
   })
 };
 
