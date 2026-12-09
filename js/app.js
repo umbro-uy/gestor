@@ -217,6 +217,10 @@ function Panel({
     id: "operativa",
     l: "Operativa",
     ic: Ic.ops
+  }, {
+    id: "contexto",
+    l: "Contexto",
+    ic: Ic.book
   }];
   return /*#__PURE__*/React.createElement("div", {
     className: "min-h-screen",
@@ -374,7 +378,7 @@ function Panel({
     data: data,
     recargar: cargar,
     esAdmin: esAdmin
-  })), /*#__PURE__*/React.createElement("div", { style: { display: tab === "operativa" ? "block" : "none" } }, /*#__PURE__*/React.createElement(Operativa, { yo: yo, activo: tab === "operativa", syncTick: syncTick })))));
+  })), /*#__PURE__*/React.createElement("div", { style: { display: tab === "operativa" ? "block" : "none" } }, /*#__PURE__*/React.createElement(Operativa, { yo: yo, activo: tab === "operativa", syncTick: syncTick })), /*#__PURE__*/React.createElement("div", { style: { display: tab === "contexto" ? "block" : "none" } }, /*#__PURE__*/React.createElement(Contexto, { esAdmin: esAdmin })))));
 }
 
 
