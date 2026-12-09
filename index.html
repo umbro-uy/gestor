@@ -6,6 +6,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
 <title>Gestor del Equipo · E-commerce</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%230E1B33'/%3E%3Cpath fill='%23fff' fill-rule='evenodd' d='M50 29 L96 50 L50 71 L4 50 ZM50 33.3 L87.5 50 L50 66.7 L12.5 50 ZM50 37.5 L78 50 L50 62.5 L22 50 ZM50 41 L70 50 L50 59 L30 50 ZM50 45.3 L61 50 L50 54.7 L39 50 ZM50 48.1 L54 50 L50 51.9 L46 50 Z'/%3E%3C/svg%3E"/>
+  <!-- App instalable en el celular (ícono + pantalla completa) -->
+  <link rel="manifest" href="manifest.webmanifest"/>
+  <meta name="theme-color" content="#0E1B33"/>
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png"/>
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png"/>
+  <meta name="mobile-web-app-capable" content="yes"/>
+  <meta name="apple-mobile-web-app-capable" content="yes"/>
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
+  <meta name="apple-mobile-web-app-title" content="Gestor"/>
 <script>
   var SUPABASE_URL = "https://ppzyeezleswepexdnybh.supabase.co";
   var SUPABASE_ANON_KEY = "sb_publishable_PYvVnHaOW631Kp0NUuylLg_71-7WDG5";
@@ -81,6 +90,10 @@ window.addEventListener("error",function(e){
     document.head.appendChild(s);
   });
 })();
+// Registrar el service worker (para poder instalar la app en el celular). Si falla, la app sigue igual.
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", function () { navigator.serviceWorker.register("sw.js").catch(function () {}); });
+}
 </script>
 </body>
 </html>
