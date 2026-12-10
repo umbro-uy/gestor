@@ -217,11 +217,11 @@ function Panel({
     id: "operativa",
     l: "Operativa",
     ic: Ic.ops
-  }, {
-    id: "contexto",
-    l: "Contexto",
-    ic: Ic.book
-  }];
+  }
+  // Pestaña "Contexto" apagada temporalmente (a pedido, se retoma la semana que viene). El módulo, la tabla
+  // y el contenido siguen; para reactivarla, descomentar este objeto:
+  // , { id: "contexto", l: "Contexto", ic: Ic.book }
+  ];
   return /*#__PURE__*/React.createElement("div", {
     className: "min-h-screen",
     style: {
