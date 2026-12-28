@@ -24,9 +24,13 @@ create table if not exists public.fraude_historial (
   importe      numeric,
   localidad    text,
   departamento text,
+  estado       text,                   -- estado del pedido (Estado entrega / Cancelado) al momento de cargarlo
   actualizado  timestamptz default now(),
   primary key (tienda, pedido)
 );
+
+-- Si la tabla ya existía, agregar la columna de estado del pedido:
+alter table public.fraude_historial add column if not exists estado text;
 
 -- Índices para el buscador (nº de pedido, documento, mail, teléfono exactos/por prefijo).
 create index if not exists fraude_historial_pedido_idx on public.fraude_historial (pedido);
