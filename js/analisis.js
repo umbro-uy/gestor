@@ -1165,7 +1165,8 @@ function Metas({
       iIp = colP([/^ip$/]), iImp = colP([/importe de pago/, /importe total pedido/, /^importe\b/]),
       iFecha = colP([/fecha\s*pago/, /^fecha$/]), iNom = colP([/comprador\s*nombre/, /^cliente$/, /destinatario/]),
       iApe = colP([/comprador\s*apellido/, /^apellido$/]), iTel = colP([/comprador\s*tel/, /^tel[eé]fono$/, /celular/]),
-      iLoc = colP([/localidad\s*entrega/, /localidad/]), iDep = colP([/departamento\s*entrega/, /departamento/]);
+      iLoc = colP([/localidad\s*entrega/, /localidad/]), iDep = colP([/departamento\s*entrega/, /departamento/]),
+      iEstEnt = colP([/estado\s*entrega/]), iEst = colP([/^estado$/]);
     if (iPed < 0) throw new Error("no encontré la columna de Nro. de pedido");
     const g = (r, i) => i >= 0 ? clean(r[i]) : "";
     const filas = data.slice(hIdx + 1).filter(r => /^\d+$/.test(String(g(r, iPed)).trim()));
@@ -1181,11 +1182,15 @@ function Metas({
       // hashes para la red histórica (vínculos hasheados, sin PII legible)
       const docHash = doc ? await sha256Hex(doc) : "", mailHash = mail ? await sha256Hex(mail) : "", ipHash = ip ? await sha256Hex(ip) : "", telHash = tel ? await sha256Hex(tel) : "";
       const loc = g(r, iLoc), dep = g(r, iDep);
+      // Estado del pedido: para frenarlo a tiempo importa el "Estado entrega" (preparando / listo / en tránsito /
+      // entregado). Si el pedido está cancelado/anulado (col "Estado"), eso manda (ya está frenado).
+      const estEnt = g(r, iEstEnt), estGen = g(r, iEst);
+      const estado = /cancel|anul/i.test(estGen) ? "Cancelado" : (estEnt || estGen || "");
       return {
         pedido: String(g(r, iPed)).trim(), tienda, nombre: [g(r, iNom), g(r, iApe)].filter(Boolean).join(" ").trim(),
         doc, mail, ip, tel, docHash, mailHash, ipHash, telHash,
         bin, last4, cardHash, importe: impNum(g(r, iImp)), fecha: g(r, iFecha),
-        localidad: loc, departamento: dep
+        localidad: loc, departamento: dep, estado: estado
       };
     }));
   };
@@ -1245,7 +1250,7 @@ function Metas({
       rows.forEach(r => {
         const k = r.tienda + "|" + r.pedido;
         const e = porPed[k];
-        if (!e) porPed[k] = { tienda: r.tienda, pedido: String(r.pedido), fecha: r.fecha || "", nombre: r.nombre || "", doc: r.doc || "", mail: r.mail || "", tel: r.tel || "", ip: r.ip || "", bin: r.bin || "", last4: r.last4 || "", card_hash: r.cardHash || "", importe: r.importe || 0, localidad: r.localidad || "", departamento: r.departamento || "" };
+        if (!e) porPed[k] = { tienda: r.tienda, pedido: String(r.pedido), fecha: r.fecha || "", nombre: r.nombre || "", doc: r.doc || "", mail: r.mail || "", tel: r.tel || "", ip: r.ip || "", bin: r.bin || "", last4: r.last4 || "", card_hash: r.cardHash || "", importe: r.importe || 0, localidad: r.localidad || "", departamento: r.departamento || "", estado: r.estado || "" };
         else { if ((r.importe || 0) > (e.importe || 0)) e.importe = r.importe || 0; if (!e.card_hash && r.cardHash) { e.card_hash = r.cardHash; e.bin = r.bin || ""; e.last4 = r.last4 || ""; } }
       });
       const regs = Object.values(porPed);
@@ -1949,7 +1954,7 @@ function Metas({
       return {
         pedido: ped, tienda: r0.tienda, nombre: r0.nombre, doc: r0.doc, mail: r0.mail, tel: r0.tel, ip: r0.ip,
         bin: r0.bin, last4: r0.last4, cardHash: r0.cardHash, importe, lineas: rs.length, importes: rs.map(x => x.importe || 0),
-        fecha: r0.fecha, localidad: r0.localidad, departamento: r0.departamento, blanca: enBlanca,
+        fecha: r0.fecha, localidad: r0.localidad, departamento: r0.departamento, estado: r0.estado || "", blanca: enBlanca,
         score: ev.score, nivel: ev.nivel, motivos: ev.motivos, bloqueado: ev.bloqueado
       };
     }).sort((a, b) => b.score - a.score);
@@ -1999,6 +2004,9 @@ function Metas({
   // Orden de la cola: por FECHA de compra, del más reciente al más viejo (los sin fecha, al final). El formato
   // "YYYY-MM-DD HH:MM:SS" ordena bien como texto. Los fraudes confirmados igual saltan en el pop-up de alerta.
   const porFechaDesc = (a, b) => { const fa = a.fecha || "", fb = b.fecha || ""; if (!fa && !fb) return 0; if (!fa) return 1; if (!fb) return -1; return fb.localeCompare(fa); };
+  // Color del estado del pedido: ámbar = todavía en casa (se puede frenar) · gris = ya salió / entregado ·
+  // verde = cancelado (ya frenado).
+  const colorEstado = e => { const s = String(e || "").toLowerCase(); return /cancel|anul/.test(s) ? C.green : /tr[aá]nsito|entregad|recibid|despach|camino/.test(s) ? C.gray : s ? C.amber : C.gray; };
   const fraudeVisibles = !fraudeColaActiva ? []
     : (filtroFraude ? fraudeColaActiva.filas.filter(f => f.nivel === filtroFraude)
       : fraudeColaActiva.filas.filter(f => f.nivel !== "bajo")).slice().sort(porFechaDesc);
@@ -2014,7 +2022,7 @@ function Metas({
   const historialFilas = historialHits
     .filter(r => !vivoKeys.has(r.tienda + "|" + String(r.pedido)))
     .map(r => {
-      const f = { pedido: String(r.pedido), tienda: r.tienda, nombre: r.nombre || "", doc: r.doc || "", mail: r.mail || "", tel: r.tel || "", ip: r.ip || "", bin: r.bin || "", last4: r.last4 || "", cardHash: r.card_hash || "", importe: Number(r.importe) || 0, lineas: 1, importes: [Number(r.importe) || 0], fecha: r.fecha || "", localidad: r.localidad || "", departamento: r.departamento || "" };
+      const f = { pedido: String(r.pedido), tienda: r.tienda, nombre: r.nombre || "", doc: r.doc || "", mail: r.mail || "", tel: r.tel || "", ip: r.ip || "", bin: r.bin || "", last4: r.last4 || "", cardHash: r.card_hash || "", importe: Number(r.importe) || 0, lineas: 1, importes: [Number(r.importe) || 0], fecha: r.fecha || "", localidad: r.localidad || "", departamento: r.departamento || "", estado: r.estado || "" };
       const enBl = enBlocklistRow(f), enBlanca = enBlancaRow(f);
       f.blanca = enBlanca; f.bloqueado = enBl; f.histOnly = true;
       f.nivel = enBl ? "bloquear" : "bajo"; f.score = enBl ? 100 : 0;
@@ -2054,7 +2062,7 @@ function Metas({
     if (!rev.length) { alert("No hay pedidos para exportar en esta vista."); return; }
     try {
       const ws = XLSX.utils.json_to_sheet(rev.map(f => ({
-        Pedido: f.pedido, Tienda: f.tienda, Fecha: f.fecha || "", Cliente: f.nombre, Zona: [f.localidad, f.departamento].filter(Boolean).join(", "), Importe: f.importe, Nivel: f.nivel, Score: f.score,
+        Pedido: f.pedido, Tienda: f.tienda, Fecha: f.fecha || "", Cliente: f.nombre, Zona: [f.localidad, f.departamento].filter(Boolean).join(", "), Estado: f.estado || "", Importe: f.importe, Nivel: f.nivel, Score: f.score,
         Documento: f.doc, Mail: f.mail, "Teléfono": f.tel, IP: f.ip, Tarjeta: (f.bin ? f.bin + "…" + f.last4 : ""), Motivos: f.motivos.join(" · ")
       })));
       const wb = XLSX.utils.book_new();
@@ -2317,7 +2325,7 @@ function Metas({
             fraudeVisibles.length === 0
               ? h("div", { className: "px-4 py-6 text-sm text-center", style: { color: C.gray } }, filtroFraude ? "No hay pedidos en este nivel." : "Ningún pedido con señales de riesgo en este reporte. 👍")
               : h("div", { className: "overflow-auto", style: { maxHeight: 520 } }, h("table", { className: "w-full", style: { fontSize: 12 } },
-                h("thead", null, h("tr", null, ["Nivel", "Pedido", "Fecha", "Tienda", "Cliente", "Zona", "Importe", "Señales", ""].map((hh, i) => h("th", { key: i, className: "px-3 py-2 font-bold uppercase", style: { color: C.gray, fontSize: 10, textAlign: hh === "Importe" ? "right" : "left", whiteSpace: "nowrap", position: "sticky", top: 0, background: "#F6F7F9" } }, hh)))),
+                h("thead", null, h("tr", null, ["Nivel", "Pedido", "Fecha", "Tienda", "Cliente", "Zona", "Estado", "Importe", "Señales", ""].map((hh, i) => h("th", { key: i, className: "px-3 py-2 font-bold uppercase", style: { color: C.gray, fontSize: 10, textAlign: hh === "Importe" ? "right" : "left", whiteSpace: "nowrap", position: "sticky", top: 0, background: "#F6F7F9" } }, hh)))),
                 h("tbody", null, fraudeVisibles.slice(0, 300).map((f, i) =>
                   h("tr", { key: f.tienda + "|" + f.pedido + "_" + i, onClick: () => setDetalleFraude(f), className: "cursor-pointer", style: { borderTop: "1px solid " + C.line } },
                     h("td", { className: "px-3 py-1.5" }, h("span", { className: "text-[10px] font-black uppercase px-2 py-0.5 rounded-full", style: { background: f.nivel === "medio" ? C.amberS : f.nivel === "bajo" ? C.greenS : C.redS, color: f.nivel === "medio" ? C.amber : f.nivel === "bajo" ? C.green : C.red } }, f.nivel === "bloquear" ? "lista negra" : f.nivel)),
@@ -2326,6 +2334,7 @@ function Metas({
                     h("td", { className: "px-3 py-1.5", style: { color: C.gray } }, f.tienda),
                     h("td", { className: "px-3 py-1.5", style: { maxWidth: 150, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, f.nombre || "—"),
                     h("td", { className: "px-3 py-1.5", style: { color: C.gray, maxWidth: 120, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, f.localidad || "—"),
+                    h("td", { className: "px-3 py-1.5 whitespace-nowrap", style: { fontWeight: 600, color: colorEstado(f.estado) } }, f.estado || "—"),
                     h("td", { className: "px-3 py-1.5 tabular-nums", style: { textAlign: "right" } }, f.importe ? f.importe.toLocaleString("es-UY") : "—"),
                     h("td", { className: "px-3 py-1.5 text-[11px]", style: { color: C.gray, maxWidth: 240, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, f.motivos.join(" · ")),
                     h("td", { className: "px-3 py-1.5 whitespace-nowrap" }, (f.bloqueado
@@ -2397,6 +2406,7 @@ function Metas({
             h("div", null, "IP: ", h("b", null, f.ip || "—")),
             h("div", null, "Tarjeta: ", h("b", null, f.bin ? f.bin + "…" + f.last4 : "—")),
             h("div", null, "Zona: ", h("b", null, [f.localidad, f.departamento].filter(Boolean).join(", ") || "—")),
+            h("div", null, "Estado del pedido: ", h("b", { style: { color: colorEstado(f.estado) } }, f.estado || "—")),
             h("div", null, "Fecha: ", h("b", null, f.fecha || "—"))),
           f.motivos.length > 0 && h("div", null,
             h("div", { className: "font-bold uppercase text-[10px] mb-1", style: { color: C.gray } }, "Por qué es sospechoso"),
