@@ -7,8 +7,11 @@
 // - Cada pedido se avisa UNA sola vez (tabla fraude_alertas_mail, clave tienda+pedido).
 // - No viajan datos del comprador: sólo nº de pedido, tienda, importe, fecha, estado y motivo.
 //
-// Secreto (Supabase → Edge Functions → Secrets): BREVO_API_KEY. Remitente y destinatario: tabla alertas_config
-// (no van en el código porque el repositorio es público).
+// Sale por Gmail (SMTP) desde una casilla dedicada, para no depender del dominio de la empresa.
+// Secreto (Supabase → Edge Functions → Secrets): GMAIL_APP_PASSWORD (contraseña de aplicación de esa casilla).
+// Remitente (la casilla) y destinatario: tabla alertas_config (no van en el código: el repositorio es público).
+import nodemailer from "npm:nodemailer@11.4.1";
+
 const DOMINIO = "@dacrimar.com.uy";
 const MAX_PEDIDOS = 200;
 const cors = {
@@ -53,10 +56,10 @@ Deno.serve(async (req) => {
   })).filter((p) => { const k = p.tienda + "|" + p.pedido; if (!p.tienda || !/^\d+$/.test(p.pedido) || vistos.has(k)) return false; vistos.add(k); return true; });
   if (!pedidos.length) return json(200, { enviados: 0 });
 
-  const brevo = Deno.env.get("BREVO_API_KEY");
+  const clave = (Deno.env.get("GMAIL_APP_PASSWORD") || "").replace(/\s+/g, ""); // Google la muestra con espacios
   const rc = await fetch(URL_ + "/rest/v1/alertas_config?select=clave,valor", { headers: db });
   const cfg = Object.fromEntries((rc.ok ? await rc.json() : []).map((c) => [c.clave, c.valor]));
-  if (!brevo || !cfg.destino || !cfg.remitente) return json(200, { enviados: 0, sinConfigurar: true });
+  if (!clave || !cfg.destino || !cfg.remitente) return json(200, { enviados: 0, sinConfigurar: true });
 
   // Reservar primero (insert que ignora los ya avisados): si dos personas analizan a la vez, sale un solo mail.
   const ri = await fetch(URL_ + "/rest/v1/fraude_alertas_mail?on_conflict=tienda,pedido&select=tienda,pedido", {
@@ -70,17 +73,17 @@ Deno.serve(async (req) => {
 
   let error = "";
   try {
-    const rm = await fetch("https://api.brevo.com/v3/smtp/email", {
-      method: "POST", headers: { "api-key": brevo, "Content-Type": "application/json", accept: "application/json" },
-      body: JSON.stringify({
-        sender: { name: "Gestor E-commerce", email: cfg.remitente },
-        to: [{ email: cfg.destino, name: "Monica" }],
-        subject: "Fraude: " + nuevos.length + (nuevos.length === 1 ? " pedido para frenar" : " pedidos para frenar"),
-        htmlContent: armarHtml(nuevos),
-      }),
+    const gmail = nodemailer.createTransport({
+      host: "smtp.gmail.com", port: 465, secure: true, auth: { user: cfg.remitente, pass: clave },
+      connectionTimeout: 10000, greetingTimeout: 10000, socketTimeout: 20000,
     });
-    if (!rm.ok) error = "Brevo respondió " + rm.status + ": " + (await rm.text()).slice(0, 200);
-  } catch (e) { error = String((e && e.message) || e); }
+    await gmail.sendMail({
+      from: { name: "Gestor E-commerce", address: cfg.remitente },
+      to: cfg.destino,
+      subject: "Fraude: " + nuevos.length + (nuevos.length === 1 ? " pedido para frenar" : " pedidos para frenar"),
+      html: armarHtml(nuevos),
+    });
+  } catch (e) { error = "Gmail: " + String((e && e.message) || e).slice(0, 200); }
   if (error) {
     // No salió: liberar la reserva para que el próximo análisis lo vuelva a intentar.
     for (const p of nuevos) await fetch(URL_ + "/rest/v1/fraude_alertas_mail?tienda=eq." + encodeURIComponent(p.tienda) + "&pedido=eq." + encodeURIComponent(p.pedido), { method: "DELETE", headers: db });
