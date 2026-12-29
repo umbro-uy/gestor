@@ -3,7 +3,7 @@
 import assert from "node:assert";
 import fr from "../js/fraude-reglas.js";
 
-const { evaluar, normAttr } = fr;
+const { evaluar, normAttr, esFrenable } = fr;
 let fallos = 0;
 const check = (msg, real, esperado) => {
   if (real === esperado) console.log("  ✓ " + msg);
@@ -49,6 +49,10 @@ check("Sin señales → 0 motivos", evaluar({}).motivos.length, 0);
 // 7) normAttr: iguala mismo documento escrito distinto.
 check("normAttr documento con puntos/espacios", normAttr(" 1.234.567-8 "), "1.234.567-8".toLowerCase().replace(/\s+/g, ""));
 check("normAttr mail mayúsculas", normAttr("Juan@Mail.COM"), "juan@mail.com");
+
+// 8) esFrenable: qué estados de Fenicio todavía se pueden frenar (define a quién se avisa por mail).
+["Pedido recibido", "Preparando pedido", "Listo para enviar", "Listo para retirar"].forEach(e => check("Frenable: " + e, esFrenable(e), true));
+["Pedido en tránsito", "Pedido entregado", "Cancelado", "Abandonada", ""].forEach(e => check("No frenable: " + (e || "(sin estado)"), esFrenable(e), false));
 
 if (fallos) { console.error("\n" + fallos + " caso(s) de fraude FALLARON."); process.exit(1); }
 console.log("\nReglas de fraude OK.");
