@@ -15,6 +15,7 @@ function Login() {
   const tr = (m = "") => {
     if (m.includes("Invalid login")) return "Mail o contraseña incorrectos.";
     if (m.includes("already registered")) return "Ese mail ya tiene cuenta. Ingresá en 'Entrar'.";
+    if (m.includes("Database error saving new user")) return "Las cuentas nuevas están cerradas. Pedile a la administradora que habilite tu mail.";
     if (m.includes("at least 6")) return "La contraseña necesita al menos 6 caracteres.";
     return m;
   };
