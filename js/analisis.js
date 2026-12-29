@@ -783,6 +783,9 @@ function Metas({
   // rowsFraude: reporte de ventas cargado, YA sin el PAN completo (sólo hash + BIN + últimos 4). Vive SÓLO en
   // memoria del navegador, NO se guarda en Supabase (es info sensible del cliente). La lista negra sí se
   // persiste (compartida entre tiendas), pero guarda apenas atributos de fraudes confirmados.
+  const binFenAn = useRef({});                                   // clave tienda -> { bin, archivo }: reporte de Fenicio de facturación, para analizar fraude con el mismo archivo
+  const [avisoFraude, setAvisoFraude] = useState([]);            // tiendas cuyo reporte de facturación no trae las columnas que necesita fraude: [{ tienda, faltan }]
+  const [avisoMail, setAvisoMail] = useState(null);              // resultado del mail de alertas a Monica: { ok, texto }
   const [rowsFraude, setRowsFraude] = useState([]);              // filas de TODAS las tiendas cargadas (cada fila lleva .tienda)
   const [archivosFraude, setArchivosFraude] = useState({});      // tienda -> nombre de archivo cargado
   const [cargandoFraude, setCargandoFraude] = useState(false);
@@ -1015,6 +1018,7 @@ function Metas({
           alert("⚠ " + tienda + ": este archivo no contiene los datos del reporte (parece ser solo el “cascarón” de exportación de " + (file.name||"") + ", 10 KB).\n\nVolvé a exportar desde Fenicio y guardá el reporte como UN SOLO archivo (no “página web completa”).");
           const kErr = tienda.replace(" ", "");
           setRowsFenAn(p => ({...p, [kErr]: []}));
+          delete binFenAn.current[kErr];
           setCargandoFenAn(p => ({...p, [kErr]: false}));
           return;
         }
@@ -1027,6 +1031,8 @@ function Metas({
         const k2 = tienda.replace(" ", "");
         if (!rows.length) alert("⚠ " + tienda + ": no se encontraron pedidos en el archivo. Verificá que sea el reporte de ventas correcto.");
         setRowsFenAn(p => ({...p, [k2]: rows}));
+        if (rows.length) binFenAn.current[k2] = { bin: ev.target.result, archivo: file.name };
+        else delete binFenAn.current[k2];
       } catch (err) {
         alert("Error Fenicio: " + err.message);
       }
@@ -1170,7 +1176,7 @@ function Metas({
     if (iPed < 0) throw new Error("no encontré la columna de Nro. de pedido");
     const g = (r, i) => i >= 0 ? clean(r[i]) : "";
     const filas = data.slice(hIdx + 1).filter(r => /^\d+$/.test(String(g(r, iPed)).trim()));
-    return Promise.all(filas.map(async r => {
+    const out = await Promise.all(filas.map(async r => {
       const panFull = soloDig(g(r, iCard));
       const bin = g(r, iBin) ? soloDig(g(r, iBin)).slice(0, 6) : (panFull ? panFull.slice(0, 6) : "");
       const last4 = g(r, iL4) ? soloDig(g(r, iL4)).slice(-4) : (panFull ? panFull.slice(-4) : "");
@@ -1193,6 +1199,39 @@ function Metas({
         localidad: loc, departamento: dep, estado: estado
       };
     }));
+    // Columnas sin las que el análisis de fraude queda ciego (el reporte de facturación puede no traerlas).
+    out._faltan = [["Comprador documento", iDoc], ["Comprador email", iMail], ["Comprador teléfono", iTel], ["IP", iIp]].filter(x => x[1] < 0).map(x => x[0]);
+    return out;
+  };
+  // Suma al análisis de fraude los reportes ya parseados ([{ tienda, archivo, rows }]) y los guarda en la red y
+  // en el historial. Vuelve a cargar una tienda reemplaza SOLO sus filas.
+  const aplicarFraude = async resultados => {
+    if (!resultados.length) return;
+    const tiendas = new Set(resultados.map(r => r.tienda));
+    const todas = [].concat(...resultados.map(r => r.rows));
+    // Primero la red: así el puntaje (y con él la cola compartida y el mail) ya cuenta los vínculos entre lo que
+    // se carga ahora y los períodos anteriores.
+    await ingestarRed(todas);        // sumar vínculos (hasheados) al histórico y refrescar conteos
+    setArchivosFraude(prev => { const n = { ...prev }; resultados.forEach(r => n[r.tienda] = r.archivo); return n; });
+    setRowsFraude(prev => prev.filter(r => !tiendas.has(r.tienda)).concat(...resultados.map(r => r.rows)));
+    await ingestarHistorial(todas);  // guardar una fila por pedido en el historial compartido (para buscar después)
+  };
+  // Analiza fraude con los MISMOS reportes de Fenicio cargados para facturación (al tocar "Analizar"). Si a una
+  // tienda le faltan columnas del comprador NO se analiza a medias: se avisa qué agregar al export, para no dar
+  // por limpio un pedido que en realidad no se pudo revisar (ni pisar la cola compartida con ese resultado).
+  const analizarFraudeDesdeFacturacion = async () => {
+    const resultados = [], avisos = [];
+    for (const t of TIENDAS_FEN_AN) {
+      const f = binFenAn.current[t.k];
+      if (!f) continue;
+      try {
+        const rows = await parsearVentas(f.bin, t.l);
+        if (rows._faltan.length) avisos.push({ tienda: t.l, faltan: rows._faltan });
+        else if (rows.length) resultados.push({ tienda: t.l, archivo: f.archivo, rows });
+      } catch (err) { alert("Fraude — “" + f.archivo + "”: " + err.message + "."); }
+    }
+    setAvisoFraude(avisos);
+    await aplicarFraude(resultados);
   };
   // Carga UNO O VARIOS reportes de ventas a la vez (una por tienda, o las 3 juntas). La tienda se detecta por
   // el nombre del archivo. Vuelve a cargar una tienda reemplaza SOLO sus filas.
@@ -1208,16 +1247,9 @@ function Metas({
         try { const rows = await parsearVentas(await leerArchivo(file), tienda); resultados.push({ tienda, archivo: file.name, rows }); }
         catch (err) { alert("“" + file.name + "”: " + err.message + "."); }
       }
-      if (resultados.length) {
-        const tiendas = new Set(resultados.map(r => r.tienda));
-        setRowsFraude(prev => prev.filter(r => !tiendas.has(r.tienda)).concat(...resultados.map(r => r.rows)));
-        setArchivosFraude(prev => { const n = { ...prev }; resultados.forEach(r => n[r.tienda] = r.archivo); return n; });
-        const vacios = resultados.filter(r => !r.rows.length).map(r => r.tienda);
-        if (vacios.length) alert("Sin ventas en: " + vacios.join(", ") + ".");
-        const todas = [].concat(...resultados.map(r => r.rows));
-        await ingestarRed(todas);        // sumar vínculos (hasheados) al histórico y refrescar conteos
-        await ingestarHistorial(todas);  // guardar una fila por pedido en el historial compartido (para buscar después)
-      }
+      const vacios = resultados.filter(r => !r.rows.length).map(r => r.tienda);
+      if (vacios.length) alert("Sin ventas en: " + vacios.join(", ") + ".");
+      await aplicarFraude(resultados);
     } catch (err) { alert("Error leyendo reportes: " + err.message); }
     setCargandoFraude(false);
   };
@@ -1801,6 +1833,7 @@ function Metas({
     try {
       await _coreBAS();
       if (rowsFen.length || rowsWMS.length) await _coreCruce();
+      await analizarFraudeDesdeFacturacion();
     } finally {
       setProcesando(false);
     }
@@ -1814,6 +1847,11 @@ function Metas({
   };
   const colMeta = pct => pct == null ? C.gray : pct >= 100 ? C.green : pct >= 70 ? C.amber : C.red;
   const h = React.createElement;
+  const avisoMailEl = avisoMail && h("div", { className: "rounded-xl px-4 py-3 text-xs mt-3 font-semibold", style: { background: avisoMail.ok ? C.greenS : C.amberS, color: avisoMail.ok ? C.green : C.amber } }, (avisoMail.ok ? "✉ " : "⚠ ") + avisoMail.texto);
+  const avisoFraudeEl = avisoFraude.length > 0 && h("div", { className: "rounded-xl px-4 py-3 text-xs mt-3 space-y-1", style: { background: C.amberS, color: C.amber } },
+    h("div", { className: "font-bold" }, "⚠ Fraude no se pudo analizar con estos reportes de Fenicio: les faltan columnas del comprador."),
+    avisoFraude.map(a => h("div", { key: a.tienda }, h("b", null, a.tienda), ": falta ", a.faltan.join(", "))),
+    h("div", null, "Agregá esas columnas al reporte que exportás de Fenicio (el orden no importa) y volvé a cargarlo. La facturación se analizó igual."));
   // ── KPIs del mes seleccionado ──
   const realMes = metasDeMes.reduce((a, m) => a + Number(m.real || 0), 0);
   const metaMes = metasDeMes.reduce((a, m) => a + Number(m.meta || 0), 0);
@@ -2004,9 +2042,9 @@ function Metas({
   // Orden de la cola: por FECHA de compra, del más reciente al más viejo (los sin fecha, al final). El formato
   // "YYYY-MM-DD HH:MM:SS" ordena bien como texto. Los fraudes confirmados igual saltan en el pop-up de alerta.
   const porFechaDesc = (a, b) => { const fa = a.fecha || "", fb = b.fecha || ""; if (!fa && !fb) return 0; if (!fa) return 1; if (!fb) return -1; return fb.localeCompare(fa); };
-  // Color del estado del pedido: ámbar = todavía en casa (se puede frenar) · gris = ya salió / entregado ·
-  // verde = cancelado (ya frenado).
-  const colorEstado = e => { const s = String(e || "").toLowerCase(); return /cancel|anul/.test(s) ? C.green : /tr[aá]nsito|entregad|recibid|despach|camino/.test(s) ? C.gray : s ? C.amber : C.gray; };
+  // Color del estado del pedido: ámbar = todavía en casa (se puede frenar) · gris = ya salió / entregado, o
+  // compra abandonada (nunca se concretó) · verde = cancelado (ya frenado).
+  const colorEstado = e => /cancel|anul/i.test(String(e || "")) ? C.green : FraudeReglas.esFrenable(e) ? C.amber : C.gray;
   const fraudeVisibles = !fraudeColaActiva ? []
     : (filtroFraude ? fraudeColaActiva.filas.filter(f => f.nivel === filtroFraude)
       : fraudeColaActiva.filas.filter(f => f.nivel !== "bajo")).slice().sort(porFechaDesc);
@@ -2040,6 +2078,27 @@ function Metas({
         return fb.localeCompare(fa);                                        // más reciente primero
       })
     : [];
+  // Mail a Monica con las alertas (lista negra + alto) que todavía se pueden frenar. La Edge Function
+  // alerta-fraude define el destinatario y no repite pedidos ya avisados. No se mandan datos del comprador.
+  const avisarPorMail = async filas => {
+    setAvisoMail(null);
+    if (!filas.length) return;
+    const nombreDato = { card: "tarjeta", doc: "documento", mail: "mail", tel: "teléfono", ip: "IP" };
+    const pedidos = filas.map(f => {
+      const datos = Array.from(new Set(detalleDe(f).cruces.map(b => nombreDato[b.tipo] || b.tipo)));
+      const motivos = datos.length ? ["Coincide " + datos.join(", ") + " con un fraude confirmado"].concat(f.motivos.filter(m => !/lista negra/i.test(m))) : f.motivos;
+      return { tienda: f.tienda, pedido: f.pedido, nivel: f.nivel, estado: f.estado, fecha: (f.fecha || "").slice(0, 16), importe: f.importe, motivo: motivos.join(" · ") };
+    });
+    try {
+      const { data, error } = await supa.functions.invoke("alerta-fraude", { body: { pedidos } });
+      if (error) throw error;
+      if (data && data.sinConfigurar) setAvisoMail({ ok: false, texto: "Hay " + filas.length + " pedido(s) para frenar, pero el envío de mails todavía no está configurado: avisale a Monica." });
+      else if (data && data.enviados) setAvisoMail({ ok: true, texto: "Se le avisó a Monica por mail: " + data.enviados + " pedido(s) nuevo(s) para frenar." });
+      else setAvisoMail({ ok: true, texto: "Sin mail nuevo: los " + filas.length + " pedido(s) para frenar ya se le habían avisado a Monica." });
+    } catch (err) {
+      setAvisoMail({ ok: false, texto: "No salió el mail a Monica (" + filas.length + " pedido(s) para frenar): avisale vos. Detalle: " + (err.message || err) });
+    }
+  };
   // Persistir el resumen (números) y la COLA de revisión del último análisis, para compartirlos sin recargar.
   useEffect(() => {
     if (!rowsFraude.length || !fraudeResult) return;
@@ -2051,6 +2110,7 @@ function Metas({
     // inmediata (cancelar el pedido antes de despachar para evitar la pérdida).
     const confirmados = fraudeResult.filas.filter(f => f.nivel === "bloquear");
     if (confirmados.length) setAlertaFraude({ filas: confirmados });
+    avisarPorMail(fraudeResult.filas.filter(f => (f.nivel === "bloquear" || f.nivel === "alto") && FraudeReglas.esFrenable(f.estado)));
   }, [rowsFraude]);
   // Métricas a mostrar siempre: en vivo si hay reporte cargado, si no las del último análisis persistido.
   const fraudeStats = fraudeResult
@@ -2192,7 +2252,7 @@ function Metas({
           disabled: !rowsBAS.length || procesando,
           className: "text-sm font-bold text-white px-6 py-2.5 rounded-xl disabled:opacity-40",
           style: { background: C.blue }
-        }, procesando ? "Analizando..." : "Analizar"))),
+        }, procesando ? "Analizando..." : "Analizar")), avisoMailEl, avisoFraudeEl),
     // ── Facturado por período (BAS) — dentro de Progreso anual ──
     subAnEff === "anual" && resumenBAS && h("div", { className: "space-y-3" }, h(Facturado, { resumenBAS, fmtUSD, fmtM })),
     // Avisos de datos sólo cuando algo no cuadra (no en el flujo normal)
@@ -2244,10 +2304,12 @@ function Metas({
         h("div", { className: "flex items-center justify-between flex-wrap gap-2" },
           h("div", null,
             h("div", { className: "text-sm font-black fraunces", style: { color: C.ink } }, "Detección de fraude — red entre tiendas"),
-            h("div", { className: "text-[11px] mt-0.5", style: { color: C.gray } }, "Cargá los reportes de ventas de Fenicio de las tres tiendas — de a uno (se van sumando al mismo análisis) o varios juntos. La tienda se detecta por el nombre del archivo. Los datos sensibles se convierten en hash en tu navegador y NO se guardan legibles. Cada pedido se cruza con la lista negra compartida y con la red histórica (tarjeta/mail/IP usados por varios documentos a lo largo de todos los períodos cargados).")),
+            h("div", { className: "text-[11px] mt-0.5", style: { color: C.gray } }, "Se analiza solo con los reportes de Fenicio que cargás en “Cargar archivos” al tocar Analizar. Acá abajo podés sumar otros reportes de ventas (p. ej. períodos viejos); la tienda se detecta por el nombre del archivo. El número de tarjeta no se guarda completo; documento, mail, teléfono e IP sí quedan guardados en el historial compartido, para poder buscarlos. Cada pedido se cruza con la lista negra compartida y con la red histórica (tarjeta/mail/IP usados por varios documentos a lo largo de todos los períodos cargados).")),
           h("div", { className: "text-right" },
             h("div", { className: "text-2xl font-black tabular-nums", style: { color: C.ink } }, blocklist.length),
             h("div", { className: "text-[10px] font-bold uppercase", style: { color: C.gray } }, "en lista negra"))),
+        avisoMailEl,
+        avisoFraudeEl,
         blSnapOK === false && h("div", { className: "rounded-xl px-3 py-2 text-[11px]", style: { background: C.amberS, color: C.amber } }, "⚠ Falta crear la tabla fraude_blocklist en Supabase (sql/fraude_blocklist.sql). Sin eso la lista negra no se guarda ni se comparte entre tiendas."),
         h("div", { className: "flex flex-wrap items-end gap-3" },
           h("label", { className: "flex items-center gap-2 p-2.5 rounded-xl border-2 border-dashed cursor-pointer", style: { borderColor: tiendasFraudeCargadas.length ? "#86EFAC" : C.line, background: tiendasFraudeCargadas.length ? C.greenS : "transparent" } },

@@ -46,7 +46,14 @@
     return { score: score, nivel: nivel, motivos: motivos, bloqueado: !!ctx.enBlocklist };
   }
 
-  var api = { evaluar: evaluar, normAttr: normAttr, UMBRAL_IMPORTE: UMBRAL_IMPORTE };
+  // ¿El pedido TODAVÍA se puede frenar? Sí mientras siga en casa. OJO: "Pedido recibido" en Fenicio es el estado
+  // INICIAL (recién ingresó), no "recibido por el cliente". Sin estado no se puede afirmar → no.
+  function esFrenable(estado) {
+    var s = normAttr(estado);
+    return !!s && !/cancel|anul|transito|entregad|despach|camino|abandon/.test(s);
+  }
+
+  var api = { evaluar: evaluar, normAttr: normAttr, esFrenable: esFrenable, UMBRAL_IMPORTE: UMBRAL_IMPORTE };
   if (typeof module !== "undefined" && module.exports) module.exports = api; // node (test)
   root.FraudeReglas = api; // navegador (lo usa js/analisis.js)
 })(typeof window !== "undefined" ? window : globalThis);
