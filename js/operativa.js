@@ -104,7 +104,7 @@ function Operativa({ yo, activo, syncTick }) {
     const reader = new FileReader();
     reader.onload = ev => {
       try {
-        const wb = XLSX.read(ev.target.result, {type: "binary"});
+        const wb = XLSX.read(FenicioLector.unirCeldas(ev.target.result), {type: "binary"});
         const ws = wb.Sheets[wb.SheetNames[0]];
         // Los .xls de Fenicio son HTML; SheetJS deja etiquetas <td> y entidades dentro de cada celda → limpiarlas
         const clean = v => String(v == null ? "" : v).replace(/<[^>]*>/g, "").replace(/&nbsp;/gi, " ").replace(/&amp;/gi, "&").replace(/&lt;/gi, "<").replace(/&gt;/gi, ">").replace(/&#?\w+;/g, "").trim();
@@ -461,7 +461,7 @@ function Operativa({ yo, activo, syncTick }) {
     const reader = new FileReader();
     reader.onload = async ev => {
       try {
-        const wb = XLSX.read(ev.target.result, { type: "binary" });
+        const wb = XLSX.read(FenicioLector.unirCeldas(ev.target.result), { type: "binary" });
         const ws = wb.Sheets[wb.SheetNames[0]];
         // Fenicio a veces exporta el .xls como HTML: limpiamos etiquetas/entidades por las dudas (inocuo en xls real).
         const clean = v => String(v == null ? "" : v).replace(/<[^>]*>/g, "").replace(/&nbsp;/gi, " ").replace(/&amp;/gi, "&").replace(/&lt;/gi, "<").replace(/&gt;/gi, ">").replace(/&#?\w+;/g, "").trim();

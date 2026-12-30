@@ -1015,7 +1015,7 @@ function Metas({
     const reader = new FileReader();
     reader.onload = ev => {
       try {
-        const wb = XLSX.read(ev.target.result, {type: "binary"});
+        const wb = XLSX.read(FenicioLector.unirCeldas(ev.target.result), {type: "binary"});
         const ws = wb.Sheets[wb.SheetNames[0]];
         // Los .xls de Fenicio son HTML; SheetJS deja etiquetas <td> dentro de cada celda → limpiarlas
         const clean = v => String(v == null ? "" : v).replace(/<[^>]*>/g, "").replace(/&nbsp;/gi, " ").replace(/&amp;/gi, "&").replace(/&lt;/gi, "<").replace(/&gt;/gi, ">").replace(/&#?\w+;/g, "").trim();
@@ -1163,7 +1163,7 @@ function Metas({
   // Parsea un reporte de ventas de Fenicio (.xls HTML, .xlsx o .csv). HASHEA el PAN al vuelo y DESCARTA el número
   // completo: en memoria sólo quedan hash + BIN + últimos 4. Devuelve las filas, cada una con su tienda.
   const parsearVentas = async (bin0, tienda) => {
-    const wb = XLSX.read(bin0, { type: "binary" });
+    const wb = XLSX.read(FenicioLector.unirCeldas(bin0), { type: "binary" });
     const ws = wb.Sheets[wb.SheetNames[0]];
     const clean = v => String(v == null ? "" : v).replace(/<[^>]*>/g, "").replace(/&nbsp;/gi, " ").replace(/&amp;/gi, "&").replace(/&#?\w+;/g, "").trim();
     const data = XLSX.utils.sheet_to_json(ws, { header: 1, raw: false, defval: "" }).map(r => (r || []).map(clean));
@@ -1334,7 +1334,7 @@ function Metas({
         const tienda = detectarTienda(file.name);
         if (!tienda) { alert("“" + file.name + "”: no pude detectar la tienda (el nombre debe contener timeout, nacional o classico)."); continue; }
         nombres.push(file.name);
-        const wb = XLSX.read(await leerArchivo(file), { type: "binary" });
+        const wb = XLSX.read(FenicioLector.unirCeldas(await leerArchivo(file)), { type: "binary" });
         const clean = v => String(v == null ? "" : v).replace(/<[^>]*>/g, "").replace(/&nbsp;/gi, " ").replace(/&#?\w+;/g, "").trim();
         const data = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false, defval: "" }).map(r => (r || []).map(clean));
         data.forEach(r => { const ped = String(r[0] || "").trim(); const mot = String(r[1] || "").trim(); if (/^\d+$/.test(ped) && mot) mapa[tienda + "|" + ped] = mot; });
