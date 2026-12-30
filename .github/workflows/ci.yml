@@ -32,6 +32,9 @@ jobs:
       - name: Reglas de fraude (Análisis)
         run: npm run test:fraude
 
+      - name: Lector de reportes de Fenicio
+        run: npm run test:fenicio
+
       - name: Instalar Chromium para el smoke test
         run: npx playwright install --with-deps chromium
 
