@@ -843,10 +843,22 @@ function Metas({
   const guardarSnapshot = async campos => {
     try { await supa.from("analisis_snapshot").upsert({ id: "ultimo", actualizado: new Date().toISOString(), ...campos }, { onConflict: "id" }); } catch (_) {}
   };
+  // Trae TODAS las filas de una consulta. Supabase corta cada respuesta en 1.000 filas SIN avisar, y a fraude eso
+  // le hacía perder vínculos (y alertas). Recibe una función que arma la consulta, con un orden ESTABLE para que
+  // las páginas no se pisen. Si una página falla devuelve error: nunca datos a medias.
+  const traerTodo = async armar => {
+    const PAG = 1000; let todas = [];
+    for (let desde = 0; ; desde += PAG) {
+      const { data, error } = await armar().range(desde, desde + PAG - 1);
+      if (error) return { data: null, error };
+      todas = todas.concat(data || []);
+      if (!data || data.length < PAG) return { data: todas, error: null };
+    }
+  };
   // Lista negra de fraude (compartida entre tiendas). Se carga al entrar.
   const cargarBlocklist = useCallback(async () => {
     try {
-      const { data, error } = await supa.from("fraude_blocklist").select("*").order("creado", { ascending: false });
+      const { data, error } = await traerTodo(() => supa.from("fraude_blocklist").select("*").order("creado", { ascending: false }).order("id"));
       if (error) { setBlSnapOK(false); return; }
       setBlSnapOK(true); setBlocklist(data || []);
     } catch (_) { setBlSnapOK(false); }
@@ -854,7 +866,7 @@ function Metas({
   // Red histórica (hasheada): conteo de documentos distintos por tarjeta/mail/IP, de TODO el histórico.
   const cargarRed = useCallback(async () => {
     try {
-      const { data, error } = await supa.from("fraude_red_multi").select("pivote,docs");
+      const { data, error } = await traerTodo(() => supa.from("fraude_red_multi").select("pivote,docs").order("pivote"));
       if (error) return;
       const m = {}; (data || []).forEach(r => { m[r.pivote] = r.docs; });
       setRedConteo(m);
@@ -863,7 +875,7 @@ function Metas({
   // Lista blanca (clientes conocidos). Compartida.
   const cargarListaBlanca = useCallback(async () => {
     try {
-      const { data, error } = await supa.from("fraude_lista_blanca").select("*").order("creado", { ascending: false });
+      const { data, error } = await traerTodo(() => supa.from("fraude_lista_blanca").select("*").order("creado", { ascending: false }).order("id"));
       if (error) return;
       setListaBlanca(data || []);
     } catch (_) { /* opcional */ }

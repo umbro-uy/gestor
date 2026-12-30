@@ -15,7 +15,7 @@ alter table public.fraude_alertas_mail enable row level security;
 -- mano (no se dejan acá porque el repositorio es público):
 --   insert into public.alertas_config values ('destino', '...'), ('remitente', '...');
 create table if not exists public.alertas_config (
-  clave text primary key,                -- 'destino' | 'remitente' (el remitente tiene que estar verificado en Brevo)
+  clave text primary key,                -- 'destino' | 'remitente' (el remitente es la casilla de Gmail desde la que sale el aviso)
   valor text not null
 );
 alter table public.alertas_config enable row level security;

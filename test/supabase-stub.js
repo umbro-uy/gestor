@@ -17,7 +17,7 @@ window.supabase = {
     function builder(table) {
       const rows = DATA[table] || [];
       const p = {
-        select() { return p; }, order() { return p; }, eq() { return p; }, in() { return p; },
+        select() { return p; }, order() { return p; }, eq() { return p; }, in() { return p; }, range() { return p; },
         upsert() { return Promise.resolve({ data: null, error: null }); },
         update() { return p; }, insert() { return Promise.resolve({ data: null, error: null }); },
         delete() { return p; },
